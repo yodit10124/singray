@@ -9,5 +9,8 @@ captures/
 .cxx/
 *.apk
 *.aab
-# 核心 AAR 体积大且有各自授权，不进仓库，见 README
+# 核心体积大且有各自授权，不进仓库，见 README / scripts/fetch-cores.sh
 app/libs/*.aar
+app/src/main/jniLibs/
+app/src/main/assets/geoip.dat
+app/src/main/assets/geosite.dat

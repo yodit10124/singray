@@ -258,35 +258,9 @@ object ConfigBuilders {
             }
             put("queryStrategy", "UseIPv4")
         }
-        // Xray 的 tun 入站直接吃 VpnService 的 TUN fd
-        // （CoreController.startLoop 传入，见 XrayEngine），
-        // socks/http 入站保留给本机应用手动走代理。
+        // Xray 以子进程跑 socks 入站，TUN 流量经 hev-socks5-tunnel 转进来
+        // （见 XrayEngine）；http 入站保留给本机应用手动走代理。
         putJsonArray("inbounds") {
-            add(buildJsonObject {
-                put("tag", "tun-in")
-                put("port", 0)
-                put("protocol", "tun")
-                putJsonObject("settings") {
-                    put("name", "singray")
-                    put("mtu", 9000)
-                    putJsonArray("gateway") {
-                        add("172.19.0.1/30")
-                        add("fdfe:dcba:9876::1/126")
-                    }
-                    putJsonArray("dns") {
-                        add("1.1.1.1")
-                        add("223.5.5.5")
-                    }
-                }
-                putJsonObject("sniffing") {
-                    put("enabled", true)
-                    putJsonArray("destOverride") {
-                        add("http")
-                        add("tls")
-                        add("quic")
-                    }
-                }
-            })
             add(buildJsonObject {
                 put("tag", "socks-in")
                 put("port", 10808)
@@ -330,11 +304,10 @@ object ConfigBuilders {
         putJsonObject("routing") {
             put("domainStrategy", "IPIfNonMatch")
             putJsonArray("rules") {
-                // TUN 里来的 DNS 查询交给 Xray 的 dns 模块处理
+                // DNS 查询交给 Xray 的 dns 模块处理
                 add(buildJsonObject {
                     put("type", "field")
                     put("outboundTag", "dns-out")
-                    putJsonArray("inboundTag") { add("tun-in") }
                     put("port", "53")
                 })
                 if (mode == RoutingMode.DIRECT) {

@@ -40,7 +40,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            // Xray 官方 Android 二进制只有 arm64 与 amd64
+            include("arm64-v8a", "x86_64")
             isUniversalApk = false
         }
     }
@@ -67,8 +68,9 @@ dependencies {
 
     // 双核心 AAR 不进 git，由 CI 按锁定版本下载并校验 SHA256 后放到 app/libs，
     // 本地构建同样先跑 scripts/fetch-cores.sh。见 README「内核」。
-    implementation(files("libs/libbox.aar"))   // sing-box 1.14.10 (singbox-android/libbox)
-    implementation(files("libs/libv2ray.aar")) // Xray v26.12.22 (2dust/AndroidLibXrayLite)
+    implementation(files("libs/libbox.aar")) // sing-box 1.14.10 (singbox-android/libbox)
+    implementation(files("libs/hev-socks5-tunnel.aar")) // hev 2.21.0，Xray 的 TUN 转发
+    // Xray 本体是 jniLibs/<abi>/libxray.so 子进程，见 scripts/fetch-cores.sh
 
     testImplementation(libs.junit)
 }

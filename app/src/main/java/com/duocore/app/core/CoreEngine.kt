@@ -10,9 +10,7 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.SystemProxyStatus
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.Libv2ray
+import hev.htproxy.TProxyService
 import java.io.File
 
 /**
@@ -96,62 +94,106 @@ class SingBoxEngine : CoreEngine {
 }
 
 /**
- * Xray 引擎（libv2ray.aar，2dust/AndroidLibXrayLite v26.12.22）。
- * 新版 CoreController.startLoop(config, tunFd) 直接把 VpnService 的
- * TUN fd 传给 Xray 的 tun 入站，不需要 tun2socks 中转。
- * 宿主已把本应用排除在 VPN 之外，核心自身流量不会进 TUN 成环。
+ * Xray 引擎：官方 Android 二进制子进程 + hev-socks5-tunnel。
+ *
+ * 为什么不用 libv2ray.aar：它和 libbox.aar 都是 gomobile 产物，
+ * 都带 go.Seq / go.Universe 等类，放同一 APK 会 Duplicate class，
+ * 且两份字节码不完全一致，不能简单删一份。
+ * 所以 Xray 以 libxray.so 形式打包（jniLibs，安装时解到 nativeLibraryDir），
+ * 作为子进程跑 socks 入站，TUN 流量经 hev 转发进来。
+ * 本应用已被排除在 VPN 之外，子进程同 uid，核心流量不会进 TUN 成环。
  */
 class XrayEngine : CoreEngine {
     override val core = CoreType.XRAY
-    private var controller: CoreController? = null
+    private var process: Process? = null
     private var tun: ParcelFileDescriptor? = null
 
-    override fun version(context: Context): String =
-        runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray")
+    override fun version(context: Context): String {
+        val binary = xrayBinary(context)
+        if (!binary.exists()) return "Xray（未打包）"
+        return runCatching {
+            val proc = ProcessBuilder(binary.absolutePath, "version")
+                .redirectErrorStream(true).start()
+            val output = proc.inputStream.bufferedReader().readText()
+            proc.waitFor()
+            output.lineSequence().firstOrNull()?.trim() ?: "Xray"
+        }.getOrDefault("Xray")
+    }
 
     override fun start(context: Context, configJson: String, host: VpnHost) {
-        ensureEnv(context)
+        val binary = xrayBinary(context)
+        check(binary.exists()) { "Xray 二进制未打包：${binary.absolutePath}" }
+        val dir = File(context.filesDir, "xray").apply { mkdirs() }
+        val configFile = File(dir, "config.json").apply { writeText(configJson) }
+        extractGeoAssets(context, dir)
+
+        val logFile = File(dir, "xray.log")
+        val proc = ProcessBuilder(
+            binary.absolutePath, "run", "-c", configFile.absolutePath
+        )
+            .directory(dir)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
+            .apply {
+                environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
+            }
+            .start()
+        process = proc
+        // 给核心一点启动时间，提前退出就把日志尾巴报出来
+        Thread.sleep(600)
+        if (!proc.isAlive) {
+            val tail = runCatching {
+                logFile.readLines().takeLast(5).joinToString("\n")
+            }.getOrDefault("")
+            error("Xray 启动失败：$tail")
+        }
+
         val tunFd = host.establishTun()
             ?: error("VPN TUN 建立失败（权限被拒或已被其他 VPN 占用）")
         tun = tunFd
-        val callback = object : CoreCallbackHandler {
-            override fun onEmitStatus(code: Long, message: String?): Long = 0
-            override fun shutdown(): Long = 0
-            override fun startup(): Long = 0
+        val hevConfig = File(dir, "hev.yml").apply {
+            writeText(
+                """
+                tunnel:
+                  mtu: 9000
+                  ipv4: 172.19.0.1
+                  ipv6: 'fdfe:dcba:9876::1'
+                  icmp: 'reply'
+                socks5:
+                  port: 10808
+                  address: 127.0.0.1
+                  udp: 'udp'
+                misc:
+                  log-level: warn
+                """.trimIndent()
+            )
         }
-        val controller = Libv2ray.newCoreController(callback)
-        this.controller = controller
-        controller.startLoop(configJson, tunFd.fd)
+        check(TProxyService.TProxyStartService(hevConfig.absolutePath, tunFd.fd)) {
+            "hev tun2socks 启动失败"
+        }
     }
 
     override fun stop() {
-        runCatching { controller?.stopLoop() }
-        controller = null
+        runCatching { TProxyService.TProxyStopService() }
+        runCatching { process?.destroy() }
+        process = null
         runCatching { tun?.close() }
         tun = null
     }
 
-    companion object {
-        @Volatile
-        private var envDone = false
+    private fun xrayBinary(context: Context): File =
+        File(context.applicationInfo.nativeLibraryDir, "libxray.so")
 
-        /** 把 AAR assets 里的 geoip/geosite 解到 filesDir 并初始化核心环境 */
-        @Synchronized
-        fun ensureEnv(context: Context) {
-            if (envDone) return
-            val dir = File(context.filesDir, "xray").apply { mkdirs() }
-            for (name in listOf("geoip.dat", "geosite.dat", "geoip-only-cn-private.dat")) {
-                val target = File(dir, name)
-                if (!target.exists()) {
-                    runCatching {
-                        context.assets.open(name).use { input ->
-                            target.outputStream().use { input.copyTo(it) }
-                        }
+    private fun extractGeoAssets(context: Context, dir: File) {
+        for (name in listOf("geoip.dat", "geosite.dat")) {
+            val target = File(dir, name)
+            if (!target.exists()) {
+                runCatching {
+                    context.assets.open(name).use { input ->
+                        target.outputStream().use { input.copyTo(it) }
                     }
                 }
             }
-            Libv2ray.initCoreEnv(dir.absolutePath, "")
-            envDone = true
         }
     }
 }

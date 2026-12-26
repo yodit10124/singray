@@ -25,7 +25,7 @@ jobs:
           gradle-version: '8.9'
 
       # 双核心 AAR：锁定版本下载 + SHA256 校验（scripts/fetch-cores.sh）
-      - name: Fetch cores (sing-box libbox + Xray libv2ray)
+      - name: Fetch cores (sing-box libbox + Xray binary + hev)
         run: bash scripts/fetch-cores.sh
 
       # 工程里没有 gradle wrapper jar，先生成再用 wrapper 构建，

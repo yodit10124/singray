@@ -58,7 +58,7 @@ bash scripts/fetch-cores.sh   # 下载双核心 AAR 到 app/libs（锁定版本 
 | 核心 | 来源 | 版本 | 接法 |
 |---|---|---|---|
 | sing-box | singbox-android/libbox | 1.14.10 | `Libbox.setup` + `CommandServer`，TUN 由 libbox 回调 `PlatformInterface.openTun` 建立（`core/SingBoxPlatform.kt`） |
-| Xray | 2dust/AndroidLibXrayLite | v26.12.22 | `CoreController.startLoop(config, tunFd)`，TUN fd 直接进 Xray 的 tun 入站，不用 tun2socks |
+| Xray | XTLS/Xray-core 官方 Android 二进制 + heiher/hev-socks5-tunnel | v26.12.22 / 2.21.0 | 二进制以 `libxray.so` 打包作子进程跑 socks 入站，TUN 经 hev 转发。不能用 libv2ray.aar：与 libbox.aar 同为 gomobile 产物，`go.Seq` 等类冲突且字节码不一致 |
 
 sing-box 是 GPLv3，Xray 是 MPL-2.0，分发 APK 时注意各自授权。
 
@@ -84,7 +84,7 @@ app/src/main/java/com/duocore/app/
   data/SubscriptionParser.kt 四种订阅格式解析
   data/NodeRepository.kt     存储 + 按 UA 拉订阅
   core/ConfigBuilders.kt     同一节点生成 sing-box / Xray 两份配置
-  core/CoreEngine.kt         双核心引擎（libbox / libv2ray）
+  core/CoreEngine.kt         双核心引擎（libbox 进程内 / Xray 子进程+hev）
   core/SingBoxPlatform.kt    libbox 平台接口（openTun / protect）
   core/DuoVpnService.kt      VpnService + TUN 分发
   ui/App.kt                  四个页面 + 节点详情
