@@ -1,129 +1,158 @@
 package com.duocore.app.core
 
 import android.content.Context
+import android.net.VpnService
+import android.os.ParcelFileDescriptor
 import com.duocore.app.model.CoreType
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.SystemProxyStatus
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
+import libv2ray.Libv2ray
+import java.io.File
 
 /**
- * 核心引擎抽象。UI 与配置生成不关心核心怎么跑，
- * 只把生成好的 JSON + TUN fd 交给对应引擎。
+ * VPN 宿主：引擎需要 Android VpnService 的能力时通过它拿，
+ * 避免引擎和 Service 互相直接依赖。
  */
+interface VpnHost {
+    val vpnService: VpnService
+    fun protectSocket(fd: Int): Boolean
+
+    /** Xray 用：由宿主先建好 TUN，再把 fd 交给核心 */
+    fun establishTun(): ParcelFileDescriptor?
+}
+
 interface CoreEngine {
     val core: CoreType
-
-    /** 核心 AAR 是否已打包进 APK */
-    fun isBundled(context: Context): Boolean
-
     fun version(context: Context): String
-
-    /**
-     * @param configJson ConfigBuilders 生成的配置
-     * @param tunFd VpnService 建立的 TUN 文件描述符（sing-box 直接接管；
-     *              Xray 走 tun2socks 转 socks 入站）
-     * @param protect VpnService.protect，防止核心自身流量进 TUN 成环
-     */
-    fun start(
-        context: Context,
-        configJson: String,
-        tunFd: Int,
-        protect: (Int) -> Boolean,
-    )
-
+    fun start(context: Context, configJson: String, host: VpnHost)
     fun stop()
 }
 
-class CoreNotBundledException(core: CoreType) : IllegalStateException(
-    "${core.label} 核心未打包：把对应 AAR 放到 app/libs 并在 app/build.gradle.kts " +
-        "取消注释后重新构建。界面、订阅解析与配置生成不受影响。"
-)
-
 /**
- * sing-box 引擎：通过反射调用 libbox（SagerNet gomobile 产物），
- * 这样工程在没有 AAR 时也能编译、跑界面与解析逻辑。
- * 接入真核心时把 libbox.aar 放进 app/libs 即可，这里无需改代码路径之外的东西；
- * PlatformInterface 的实现（openTun / protect / 日志）建议按 sing-box for Android
- * 官方客户端的做法补齐，见 README「接入真核心」。
+ * sing-box 引擎（libbox.aar，singbox-android/libbox 1.14.10）。
+ * TUN 由 libbox 通过 PlatformInterface.openTun 回调宿主建立，
+ * 所以这里不预先建 TUN。
  */
 class SingBoxEngine : CoreEngine {
     override val core = CoreType.SING_BOX
-    private var service: Any? = null
+    private var commandServer: CommandServer? = null
+    private var platform: SingBoxPlatform? = null
 
-    override fun isBundled(context: Context): Boolean =
-        runCatching { Class.forName("io.nekohasekai.libbox.Libbox") }.isSuccess
+    override fun version(context: Context): String =
+        runCatching { Libbox.version() }.getOrDefault("sing-box")
 
-    override fun version(context: Context): String {
-        if (!isBundled(context)) return "未打包"
-        return runCatching {
-            val libbox = Class.forName("io.nekohasekai.libbox.Libbox")
-            libbox.getMethod("version").invoke(null) as? String ?: "libbox"
-        }.getOrDefault("libbox")
-    }
-
-    override fun start(
-        context: Context,
-        configJson: String,
-        tunFd: Int,
-        protect: (Int) -> Boolean,
-    ) {
-        if (!isBundled(context)) throw CoreNotBundledException(core)
-        // 真核心接入点：
-        //   Libbox.setup(SetupOptions().apply { basePath = ...; workingPath = ... })
-        //   val platform = DuoPlatformInterface(context, tunFd, protect)
-        //   service = Libbox.newService(configJson, platform).also { it.start() }
-        throw CoreNotBundledException(core)
+    override fun start(context: Context, configJson: String, host: VpnHost) {
+        ensureSetup(context)
+        Libbox.checkConfig(configJson)
+        val platform = SingBoxPlatform(host).also { this.platform = it }
+        val handler = object : CommandServerHandler {
+            override fun connectSSHAgent(): Int = error("ssh agent not supported")
+            override fun getSystemProxyStatus(): SystemProxyStatus =
+                error("system proxy not supported")
+            override fun serviceReload() {}
+            override fun serviceStop() {}
+            override fun setSystemProxyEnabled(enabled: Boolean) {}
+            override fun triggerNativeCrash() {}
+            override fun writeDebugMessage(message: String) {}
+        }
+        val server = Libbox.newCommandServer(handler, platform)
+        commandServer = server
+        server.start()
+        server.startOrReloadService(configJson, OverrideOptions())
     }
 
     override fun stop() {
-        runCatching {
-            service?.javaClass?.getMethod("close")?.invoke(service)
+        runCatching { commandServer?.closeService() }
+        runCatching { commandServer?.close() }
+        commandServer = null
+        platform?.closeTun()
+        platform = null
+    }
+
+    companion object {
+        @Volatile
+        private var setupDone = false
+
+        @Synchronized
+        fun ensureSetup(context: Context) {
+            if (setupDone) return
+            val base = File(context.filesDir, "sing-box").apply { mkdirs() }
+            val working = File(base, "working").apply { mkdirs() }
+            Libbox.setup(SetupOptions().apply {
+                basePath = base.absolutePath
+                workingPath = working.absolutePath
+                tempPath = context.cacheDir.absolutePath
+                fixAndroidStack = true
+            })
+            setupDone = true
         }
-        service = null
     }
 }
 
 /**
- * Xray 引擎：通过反射调用 AndroidLibXrayLite 的 libv2ray。
- * Xray 不直接接管 TUN，DuoVpnService 会把 TUN 经 tun2socks 转到
- * 配置里的 socks 入站（127.0.0.1:10808）。
+ * Xray 引擎（libv2ray.aar，2dust/AndroidLibXrayLite v26.12.22）。
+ * 新版 CoreController.startLoop(config, tunFd) 直接把 VpnService 的
+ * TUN fd 传给 Xray 的 tun 入站，不需要 tun2socks 中转。
+ * 宿主已把本应用排除在 VPN 之外，核心自身流量不会进 TUN 成环。
  */
 class XrayEngine : CoreEngine {
     override val core = CoreType.XRAY
-    private var point: Any? = null
+    private var controller: CoreController? = null
+    private var tun: ParcelFileDescriptor? = null
 
-    override fun isBundled(context: Context): Boolean =
-        runCatching { Class.forName("libv2ray.Libv2ray") }.isSuccess
+    override fun version(context: Context): String =
+        runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray")
 
-    override fun version(context: Context): String {
-        if (!isBundled(context)) return "未打包"
-        return runCatching {
-            val lib = Class.forName("libv2ray.Libv2ray")
-            lib.getMethod("checkVersionX").invoke(null) as? String ?: "Xray"
-        }.getOrDefault("Xray")
-    }
-
-    override fun start(
-        context: Context,
-        configJson: String,
-        tunFd: Int,
-        protect: (Int) -> Boolean,
-    ) {
-        if (!isBundled(context)) throw CoreNotBundledException(core)
-        // 真核心接入点（与 v2rayNG 相同）：
-        //   val support = object : V2RayVPNServiceSupportsSet {
-        //       override fun protect(fd: Long): Boolean = protect(fd.toInt())
-        //       ...
-        //   }
-        //   point = Libv2ray.newV2RayPoint(support, false).apply {
-        //       configureFileContent = configJson
-        //       runLoop(false)
-        //   }
-        throw CoreNotBundledException(core)
+    override fun start(context: Context, configJson: String, host: VpnHost) {
+        ensureEnv(context)
+        val tunFd = host.establishTun()
+            ?: error("VPN TUN 建立失败（权限被拒或已被其他 VPN 占用）")
+        tun = tunFd
+        val callback = object : CoreCallbackHandler {
+            override fun onEmitStatus(code: Long, message: String?): Long = 0
+            override fun shutdown(): Long = 0
+            override fun startup(): Long = 0
+        }
+        val controller = Libv2ray.newCoreController(callback)
+        this.controller = controller
+        controller.startLoop(configJson, tunFd.fd)
     }
 
     override fun stop() {
-        runCatching {
-            point?.javaClass?.getMethod("stopLoop")?.invoke(point)
+        runCatching { controller?.stopLoop() }
+        controller = null
+        runCatching { tun?.close() }
+        tun = null
+    }
+
+    companion object {
+        @Volatile
+        private var envDone = false
+
+        /** 把 AAR assets 里的 geoip/geosite 解到 filesDir 并初始化核心环境 */
+        @Synchronized
+        fun ensureEnv(context: Context) {
+            if (envDone) return
+            val dir = File(context.filesDir, "xray").apply { mkdirs() }
+            for (name in listOf("geoip.dat", "geosite.dat", "geoip-only-cn-private.dat")) {
+                val target = File(dir, name)
+                if (!target.exists()) {
+                    runCatching {
+                        context.assets.open(name).use { input ->
+                            target.outputStream().use { input.copyTo(it) }
+                        }
+                    }
+                }
+            }
+            Libv2ray.initCoreEnv(dir.absolutePath, "")
+            envDone = true
         }
-        point = null
     }
 }
 

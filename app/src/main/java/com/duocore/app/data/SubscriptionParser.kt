@@ -263,7 +263,69 @@ object SubscriptionParser {
         return ParseResult(SourceFormat.SHARE_LINKS, nodes, skipped)
     }
 
+    /**
+     * 识别「导入远程配置」类链接，返回 (名称, 订阅URL)：
+     *  - sing-box 官方格式 sing-box://import-remote-profile?url=<编码后的URL>#<名称>
+     *  - singbox:// 同上（非官方别名，部分面板这么写）
+     *  - clash:// / v2rayng:// 等 install-config?url= 形式
+     *  - 裸 https:// 订阅地址
+     * 不是这类链接返回 null。
+     */
+    fun extractRemoteProfile(text: String): Pair<String, String>? {
+        val trimmed = text.trim()
+        if (trimmed.contains('\n')) return null
+        val lower = trimmed.lowercase()
+        val importSchemes = listOf(
+            "sing-box://", "singbox://", "singray://",
+            "clash://", "clashmeta://", "v2rayng://", "v2rayn://", "hiddify://",
+        )
+        if (importSchemes.any { lower.startsWith(it) }) {
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            val query = parseQuery(uri.rawQuery)
+            val url = query["url"]?.let { urlDecode(it) }
+                ?: trimmed.substringAfter("import/", "")
+                    .substringBefore("#")
+                    .takeIf { it.startsWith("http") }
+                ?: return null
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+            val name = query["name"]?.let { urlDecode(it) }
+                ?: uri.rawFragment?.let { urlDecode(it) }
+                ?: "订阅"
+            return name to url
+        }
+        if ((lower.startsWith("https://") || lower.startsWith("http://")) &&
+            !trimmed.contains(' ')
+        ) {
+            return "订阅" to trimmed
+        }
+        return null
+    }
+
     fun parseLink(link: String, subscriptionId: String? = null): ProxyNode? {
+        // Hiddify 风格前缀：xvless:// 指定 Xray，svless:// 指定 sing-box
+        // （仍受核心锁定约束，锁定的节点不会被前缀带偏）
+        val lower = link.lowercase()
+        if ((lower.startsWith("x") || lower.startsWith("s")) &&
+            !lower.startsWith("ss://") && !lower.startsWith("socks")
+        ) {
+            val stripped = link.substring(1)
+            val strippedScheme = stripped.substringBefore("://").lowercase()
+            if (strippedScheme in setOf(
+                    "vless", "vmess", "trojan", "ss", "hysteria2", "hy2",
+                    "hysteria", "tuic", "anytls",
+                )
+            ) {
+                val node = parseLink(stripped, subscriptionId) ?: return null
+                val wanted = if (lower.startsWith("x")) {
+                    com.duocore.app.model.CoreType.XRAY
+                } else {
+                    com.duocore.app.model.CoreType.SING_BOX
+                }
+                return if (wanted in node.allowedCores) {
+                    node.copy(preferredCore = wanted)
+                } else node
+            }
+        }
         val scheme = link.substringBefore("://").lowercase()
         return when (scheme) {
             "vmess" -> parseVmessLink(link, subscriptionId)

@@ -143,8 +143,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(subscriptions = subs, nodes = nodes) }
     }
 
-    /** 粘贴导入：链接列表 / Base64 / sing-box JSON / Xray JSON / Clash YAML 都认 */
+    /**
+     * 粘贴导入：vless:// 等分享链接、链接列表、Base64、sing-box JSON、
+     * Xray JSON、Clash YAML 都认；sing-box://import-remote-profile、
+     * singbox:// 和裸订阅 URL 会转成订阅添加并立即拉取。
+     */
     fun importFromText(text: String) {
+        SubscriptionParser.extractRemoteProfile(text)?.let { (name, url) ->
+            addSubscription(name, url, "AUTO")
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
             runCatching {
@@ -266,9 +274,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun coreVersion(core: CoreType): String =
         CoreEngines.of(core).version(getApplication())
-
-    fun coreBundled(core: CoreType): Boolean =
-        CoreEngines.of(core).isBundled(getApplication())
 
     fun clearMessage() {
         _state.update { it.copy(message = null) }

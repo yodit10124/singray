@@ -83,6 +83,55 @@ class SubscriptionParserTest {
     }
 
     @Test
+    fun `extracts sing-box import remote profile`() {
+        val encoded = java.net.URLEncoder.encode(
+            "https://example.com/sub?token=abc", "UTF-8"
+        )
+        val official = SubscriptionParser.extractRemoteProfile(
+            "sing-box://import-remote-profile?url=$encoded#MySub"
+        )
+        assertEquals("MySub", official?.first)
+        assertEquals("https://example.com/sub?token=abc", official?.second)
+
+        // singbox:// 非官方别名同样认
+        val alias = SubscriptionParser.extractRemoteProfile(
+            "singbox://import-remote-profile?url=$encoded"
+        )
+        assertEquals("https://example.com/sub?token=abc", alias?.second)
+
+        // 裸订阅 URL
+        val bare = SubscriptionParser.extractRemoteProfile("https://example.com/sub")
+        assertEquals("https://example.com/sub", bare?.second)
+
+        // 普通节点链接不是远程配置
+        assertEquals(
+            null,
+            SubscriptionParser.extractRemoteProfile(
+                "vless://uuid@a.example.com:443#node"
+            ),
+        )
+    }
+
+    @Test
+    fun `x and s prefix links pick core`() {
+        val xray = SubscriptionParser.parse(
+            "xvless://uuid@a.example.com:443?security=tls&sni=a.example.com#X"
+        ).nodes.single()
+        assertEquals(CoreType.XRAY, xray.effectiveCore)
+
+        val sing = SubscriptionParser.parse(
+            "svless://uuid@a.example.com:443?security=tls&sni=a.example.com#S"
+        ).nodes.single()
+        assertEquals(CoreType.SING_BOX, sing.effectiveCore)
+
+        // 前缀不能突破锁定：xtuic 仍锁 sing-box
+        val tuic = SubscriptionParser.parse(
+            "xtuic://uuid:pw@a.example.com:443?sni=a.example.com#T"
+        ).nodes.single()
+        assertEquals(CoreType.SING_BOX, tuic.effectiveCore)
+    }
+
+    @Test
     fun `parses shadowsocks sip002`() {
         val userInfo = Base64.getEncoder()
             .encodeToString("aes-256-gcm:secret".toByteArray())

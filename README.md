@@ -43,36 +43,36 @@ Jetpack Compose 界面，按 iOS 设计语言做：大标题、inset grouped 列
 
 ## 构建
 
-用 Android Studio 打开本目录即可，或命令行：
-
 ```bash
-./gradlew assembleDebug
+bash scripts/fetch-cores.sh   # 下载双核心 AAR 到 app/libs（锁定版本 + SHA256）
+./gradlew assembleDebug       # 按 ABI 分包，手机装 arm64-v8a 包
 ./gradlew testDebugUnitTest
 ```
 
-需要 JDK 17、Android SDK 35。minSdk 26。
+需要 JDK 17、Android SDK 35。minSdk 26。GitHub Actions 会自动做同样的事。
 
-## 接入真核心（重要）
+## 内核
 
-当前工程的界面、订阅解析、配置生成、VPN 服务骨架都是完整的，
-但**两个核心的 AAR 没有打包进 APK**（体积与授权原因，需要你自己放）：
+双核心已塞进 APK，AAR 不进 git，由 `scripts/fetch-cores.sh` 按锁定版本下载并校验：
 
-1. **sing-box**：用 gomobile 从 SagerNet/sing-box 构建 `libbox.aar`
-   （参考 sing-box for Android 官方客户端的构建方式），放到 `app/libs/`。
-2. **Xray**：从 AndroidLibXrayLite 的 Release 下载 `libv2ray.aar`，
-   放到 `app/libs/`。
-3. 在 `app/build.gradle.kts` 取消对应 `implementation(files(...))` 的注释。
-4. 在 `core/CoreEngine.kt` 的两个 `start()` 里按注释补齐调用：
-   - sing-box：`Libbox.setup(...)` + 实现 `PlatformInterface`
-     （`openTun` 返回 VpnService 的 TUN fd、`autoDetectInterfaceControl`
-     里调 `protect()`），再 `Libbox.newService(config, platform).start()`。
-   - Xray：`Libv2ray.newV2RayPoint(support, false)`，设置
-     `configureFileContent` 后 `runLoop(false)`；TUN 流量需要
-     tun2socks（hev-socks5-tunnel）转到配置里的 socks 入站 10808，
-     因为 Xray 本身不接管 TUN。
+| 核心 | 来源 | 版本 | 接法 |
+|---|---|---|---|
+| sing-box | singbox-android/libbox | 1.14.10 | `Libbox.setup` + `CommandServer`，TUN 由 libbox 回调 `PlatformInterface.openTun` 建立（`core/SingBoxPlatform.kt`） |
+| Xray | 2dust/AndroidLibXrayLite | v26.12.22 | `CoreController.startLoop(config, tunFd)`，TUN fd 直接进 Xray 的 tun 入站，不用 tun2socks |
 
-未打包时点连接会明确提示「核心未打包」，不会假装连上。
-设置页会显示两个核心的打包状态与版本号。
+sing-box 是 GPLv3，Xray 是 MPL-2.0，分发 APK 时注意各自授权。
+
+## singbox:// 格式说明
+
+官方格式带连字符，是**导入远程配置**的深链，不是节点链接：
+
+```
+sing-box://import-remote-profile?url=<URL编码后的订阅地址>#<URL编码后的名称>
+```
+
+粘贴导入和深链都支持这个格式（`singbox://` 无连字符的写法也兼容），
+会转成订阅添加并立即拉取。裸订阅 URL、`clash://install-config?url=` 同理。
+`xvless://` / `svless://` 前缀可指定节点核心（仍受锁定约束）。
 
 ## 目录
 
@@ -84,7 +84,8 @@ app/src/main/java/com/duocore/app/
   data/SubscriptionParser.kt 四种订阅格式解析
   data/NodeRepository.kt     存储 + 按 UA 拉订阅
   core/ConfigBuilders.kt     同一节点生成 sing-box / Xray 两份配置
-  core/CoreEngine.kt         双核心引擎抽象（反射调用 AAR）
+  core/CoreEngine.kt         双核心引擎（libbox / libv2ray）
+  core/SingBoxPlatform.kt    libbox 平台接口（openTun / protect）
   core/DuoVpnService.kt      VpnService + TUN 分发
   ui/App.kt                  四个页面 + 节点详情
   ui/IosComponents.kt        iOS 风格组件

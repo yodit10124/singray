@@ -705,8 +705,8 @@ private fun SettingsScreen(
 
         GroupedSection(
             header = "核心",
-            footer = "核心 AAR 放进 app/libs 并取消 build.gradle.kts 里对应注释后，" +
-                "这里会显示真实版本号。未打包时界面、订阅与配置生成可正常使用，连接会提示未打包。",
+            footer = "双核心已打包进 APK：sing-box 走 libbox，Xray 走 libv2ray，" +
+                "每个节点按自己的核心选择运行。",
         ) {
             IosRow(
                 title = "sing-box",
@@ -817,7 +817,8 @@ private fun ImportDialog(
         text = {
             Column {
                 Text(
-                    "支持分享链接、Base64、sing-box JSON、Xray JSON、Clash YAML，自动识别。",
+                    "支持 vless:// 等分享链接、Base64、sing-box JSON、Xray JSON、Clash YAML、" +
+                        "sing-box://import-remote-profile 和订阅 URL，自动识别。",
                     style = MaterialTheme.typography.bodySmall,
                     color = ios.secondaryLabel,
                 )

@@ -108,10 +108,6 @@ object ConfigBuilders {
                 put("type", "direct")
                 put("tag", "direct")
             })
-            add(buildJsonObject {
-                put("type", "block")
-                put("tag", "block")
-            })
         }
         putJsonObject("route") {
             put("auto_detect_interface", true)
@@ -262,9 +258,35 @@ object ConfigBuilders {
             }
             put("queryStrategy", "UseIPv4")
         }
-        // Xray 本身不接管 TUN：VpnService 的 TUN 经 tun2socks 转到这里的 socks 入站，
-        // 与 sing-box 的 tun 入站二选一，见 DuoVpnService。
+        // Xray 的 tun 入站直接吃 VpnService 的 TUN fd
+        // （CoreController.startLoop 传入，见 XrayEngine），
+        // socks/http 入站保留给本机应用手动走代理。
         putJsonArray("inbounds") {
+            add(buildJsonObject {
+                put("tag", "tun-in")
+                put("port", 0)
+                put("protocol", "tun")
+                putJsonObject("settings") {
+                    put("name", "singray")
+                    put("mtu", 9000)
+                    putJsonArray("gateway") {
+                        add("172.19.0.1/30")
+                        add("fdfe:dcba:9876::1/126")
+                    }
+                    putJsonArray("dns") {
+                        add("1.1.1.1")
+                        add("223.5.5.5")
+                    }
+                }
+                putJsonObject("sniffing") {
+                    put("enabled", true)
+                    putJsonArray("destOverride") {
+                        add("http")
+                        add("tls")
+                        add("quic")
+                    }
+                }
+            })
             add(buildJsonObject {
                 put("tag", "socks-in")
                 put("port", 10808)
@@ -300,10 +322,21 @@ object ConfigBuilders {
                 put("tag", "block")
                 put("protocol", "blackhole")
             })
+            add(buildJsonObject {
+                put("tag", "dns-out")
+                put("protocol", "dns")
+            })
         }
         putJsonObject("routing") {
             put("domainStrategy", "IPIfNonMatch")
             putJsonArray("rules") {
+                // TUN 里来的 DNS 查询交给 Xray 的 dns 模块处理
+                add(buildJsonObject {
+                    put("type", "field")
+                    put("outboundTag", "dns-out")
+                    putJsonArray("inboundTag") { add("tun-in") }
+                    put("port", "53")
+                })
                 if (mode == RoutingMode.DIRECT) {
                     add(buildJsonObject {
                         put("type", "field")

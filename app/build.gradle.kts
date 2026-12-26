@@ -35,6 +35,15 @@ android {
     buildFeatures {
         compose = true
     }
+    // 双核心 AAR 体积大，按 ABI 分包，手机装 arm64 包即可
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = false
+        }
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -56,10 +65,10 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
-    // 双核心 AAR 放到 app/libs 后取消下面两行注释即可接入真核心，
-    // 桥接代码见 core/SingBoxEngine.kt 与 core/XrayEngine.kt。
-    // implementation(files("libs/libbox.aar"))       // sing-box (SagerNet gomobile)
-    // implementation(files("libs/libv2ray.aar"))     // Xray (AndroidLibXrayLite)
+    // 双核心 AAR 不进 git，由 CI 按锁定版本下载并校验 SHA256 后放到 app/libs，
+    // 本地构建同样先跑 scripts/fetch-cores.sh。见 README「内核」。
+    implementation(files("libs/libbox.aar"))   // sing-box 1.14.10 (singbox-android/libbox)
+    implementation(files("libs/libv2ray.aar")) // Xray v26.12.22 (2dust/AndroidLibXrayLite)
 
     testImplementation(libs.junit)
 }

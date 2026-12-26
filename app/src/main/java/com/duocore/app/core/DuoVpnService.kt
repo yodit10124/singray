@@ -13,14 +13,35 @@ import com.duocore.app.model.ProxyNode
 import com.duocore.app.model.RoutingMode
 
 /**
- * VPN 服务：建立 TUN，按节点生效的核心分发。
- *  - sing-box：TUN fd 直接交给 libbox 的 tun 入站
- *  - Xray：TUN 经 tun2socks（hev-socks5-tunnel）转到 Xray 的 socks 入站
+ * VPN 服务：按节点生效的核心分发。
+ *  - sing-box：libbox 回调 openTun 建 TUN（见 SingBoxPlatform）
+ *  - Xray：这里先建 TUN，fd 交给 CoreController.startLoop 的 tun 入站
  */
-class DuoVpnService : VpnService() {
+class DuoVpnService : VpnService(), VpnHost {
 
-    private var tun: ParcelFileDescriptor? = null
     private var engine: CoreEngine? = null
+    private var xrayTun: ParcelFileDescriptor? = null
+
+    override val vpnService: VpnService get() = this
+
+    override fun protectSocket(fd: Int): Boolean = protect(fd)
+
+    override fun establishTun(): ParcelFileDescriptor? {
+        val builder = Builder()
+            .setSession("singray")
+            .setMtu(9000)
+            .addAddress("172.19.0.1", 30)
+            .addAddress("fdfe:dcba:9876::1", 126)
+            .addRoute("0.0.0.0", 0)
+            .addRoute("::", 0)
+            .addDnsServer("1.1.1.1")
+            .addDnsServer("223.5.5.5")
+            .setBlocking(false)
+        // 自己的流量不进 TUN，避免核心成环
+        runCatching { builder.addDisallowedApplication(packageName) }
+        xrayTun = builder.establish()
+        return xrayTun
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -38,41 +59,26 @@ class DuoVpnService : VpnService() {
 
     private fun startVpn(node: ProxyNode, mode: RoutingMode) {
         startForeground(NOTIFICATION_ID, buildNotification(node))
-        val builder = Builder()
-            .setSession("DuoCore · ${node.name}")
-            .setMtu(9000)
-            .addAddress("172.19.0.1", 30)
-            .addAddress("fdfe:dcba:9876::1", 126)
-            .addRoute("0.0.0.0", 0)
-            .addRoute("::", 0)
-            .addDnsServer("1.1.1.1")
-            .addDnsServer("223.5.5.5")
-            .setBlocking(false)
-        // 自己的流量不进 TUN，避免成环
-        runCatching { builder.addDisallowedApplication(packageName) }
-
-        tun = builder.establish()
-        val fd = tun?.fd ?: run {
-            stopVpn()
-            return
-        }
         val core = node.effectiveCore
         val config = ConfigBuilders.build(node, core, mode)
         engine = CoreEngines.of(core)
-        runCatching {
-            engine?.start(this, config, fd) { socketFd -> protect(socketFd) }
-            VpnState.setRunning(true, node, core)
-        }.onFailure { error ->
-            VpnState.setError(error.message ?: "核心启动失败")
-            stopVpn()
-        }
+        // 核心启动可能阻塞（建 TUN、拨号），放后台线程
+        Thread {
+            runCatching {
+                engine?.start(this, config, this)
+                VpnState.setRunning(true, node, core)
+            }.onFailure { error ->
+                VpnState.setError(error.message ?: "核心启动失败")
+                stopVpn()
+            }
+        }.start()
     }
 
     private fun stopVpn() {
         runCatching { engine?.stop() }
         engine = null
-        runCatching { tun?.close() }
-        tun = null
+        runCatching { xrayTun?.close() }
+        xrayTun = null
         VpnState.setRunning(false, null, null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -85,7 +91,7 @@ class DuoVpnService : VpnService() {
 
     override fun onDestroy() {
         runCatching { engine?.stop() }
-        runCatching { tun?.close() }
+        runCatching { xrayTun?.close() }
         super.onDestroy()
     }
 
@@ -93,7 +99,7 @@ class DuoVpnService : VpnService() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_ID, "DuoCore 连接", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID, "singray 连接", NotificationManager.IMPORTANCE_LOW
             )
         )
         val openIntent = PendingIntent.getActivity(
@@ -102,7 +108,7 @@ class DuoVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("DuoCore 已连接")
+            .setContentTitle("singray 已连接")
             .setContentText("${node.name} · ${node.effectiveCore.label}")
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentIntent(openIntent)
@@ -113,7 +119,7 @@ class DuoVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.duocore.app.START"
         const val ACTION_STOP = "com.duocore.app.STOP"
-        private const val CHANNEL_ID = "duocore_vpn"
+        private const val CHANNEL_ID = "singray_vpn"
         private const val NOTIFICATION_ID = 1
     }
 }

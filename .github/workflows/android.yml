@@ -24,6 +24,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # 双核心 AAR：锁定版本下载 + SHA256 校验（scripts/fetch-cores.sh）
+      - name: Fetch cores (sing-box libbox + Xray libv2ray)
+        run: bash scripts/fetch-cores.sh
+
       # 工程里没有 gradle wrapper jar，先生成再用 wrapper 构建，
       # 保证本地和 CI 用同一版本。
       - name: Generate Gradle wrapper
@@ -32,13 +36,13 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --console=plain
 
-      - name: Build debug APK
+      - name: Build debug APKs (per ABI)
         run: ./gradlew assembleDebug --console=plain
 
-      - name: Upload APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: duocore-debug-apk
+          name: singray-debug-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
