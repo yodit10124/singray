@@ -12,8 +12,8 @@ android {
         applicationId = "com.duocore.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     // 正式签名：密钥由 CI 从 GitHub Secrets 解出到 signing.jks，

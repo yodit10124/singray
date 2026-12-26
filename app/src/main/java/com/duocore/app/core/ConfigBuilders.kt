@@ -52,6 +52,15 @@ object ConfigBuilders {
                     put("server", "223.5.5.5")
                 })
             }
+            if (mode == RoutingMode.RULE) {
+                putJsonArray("rules") {
+                    add(buildJsonObject {
+                        put("rule_set", "geosite-cn")
+                        put("action", "route")
+                        put("server", "local")
+                    })
+                }
+            }
             put("final", if (mode == RoutingMode.DIRECT) "local" else "remote")
             put("strategy", "prefer_ipv4")
         }
@@ -119,16 +128,53 @@ object ConfigBuilders {
                 }
             )
             if (mode == RoutingMode.RULE) {
-                putJsonArray("rules") {
+                // 国内域名/IP 直连的规则集，经代理下载并缓存
+                putJsonArray("rule_set") {
                     add(buildJsonObject {
-                        put("action", "sniff")
+                        put("tag", "geoip-cn")
+                        put("type", "remote")
+                        put("format", "binary")
+                        put(
+                            "url",
+                            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+                        )
+                        put("download_detour", "proxy")
+                        put("update_interval", "1d")
                     })
                     add(buildJsonObject {
-                        put("protocol", "dns")
-                        put("action", "hijack-dns")
+                        put("tag", "geosite-cn")
+                        put("type", "remote")
+                        put("format", "binary")
+                        put(
+                            "url",
+                            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+                        )
+                        put("download_detour", "proxy")
+                        put("update_interval", "1d")
                     })
+                }
+            }
+            putJsonArray("rules") {
+                add(buildJsonObject {
+                    put("action", "sniff")
+                })
+                add(buildJsonObject {
+                    put("protocol", "dns")
+                    put("action", "hijack-dns")
+                })
+                if (mode != RoutingMode.GLOBAL) {
                     add(buildJsonObject {
                         put("ip_is_private", true)
+                        put("outbound", "direct")
+                    })
+                }
+                if (mode == RoutingMode.RULE) {
+                    add(buildJsonObject {
+                        putJsonArray("rule_set") {
+                            add("geoip-cn")
+                            add("geosite-cn")
+                        }
+                        put("action", "route")
                         put("outbound", "direct")
                     })
                 }
@@ -253,8 +299,15 @@ object ConfigBuilders {
         putJsonObject("log") { put("loglevel", "warning") }
         putJsonObject("dns") {
             putJsonArray("servers") {
+                if (mode == RoutingMode.RULE) {
+                    add(buildJsonObject {
+                        put("address", "223.5.5.5")
+                        putJsonArray("domains") { add("geosite:cn") }
+                        putJsonArray("expectIPs") { add("geoip:cn") }
+                    })
+                }
                 add("https://1.1.1.1/dns-query")
-                add("223.5.5.5")
+                if (mode != RoutingMode.RULE) add("223.5.5.5")
             }
             put("queryStrategy", "UseIPv4")
         }
@@ -320,7 +373,15 @@ object ConfigBuilders {
                     add(buildJsonObject {
                         put("type", "field")
                         put("outboundTag", "direct")
-                        putJsonArray("ip") { add("geoip:private") }
+                        putJsonArray("domain") { add("geosite:cn") }
+                    })
+                    add(buildJsonObject {
+                        put("type", "field")
+                        put("outboundTag", "direct")
+                        putJsonArray("ip") {
+                            add("geoip:private")
+                            add("geoip:cn")
+                        }
                     })
                 }
             }
