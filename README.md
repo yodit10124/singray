@@ -49,7 +49,7 @@ bash scripts/fetch-cores.sh   # 下载双核心 AAR 到 app/libs（锁定版本 
 ./gradlew testDebugUnitTest
 ```
 
-需要 JDK 17、Android SDK 35。minSdk 26。GitHub Actions 会自动做同样的事。
+需要 JDK 17、Android SDK 35。minSdk 29。GitHub Actions 会自动做同样的事。
 
 ## 内核
 
