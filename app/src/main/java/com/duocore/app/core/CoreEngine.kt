@@ -128,7 +128,8 @@ class XrayEngine : CoreEngine {
         extractGeoAssets(context, dir)
 
         val logFile = File(dir, "xray.log")
-        val proc = ProcessBuilder(
+        val proc = try {
+            ProcessBuilder(
             binary.absolutePath, "run", "-c", configFile.absolutePath
         )
             .directory(dir)
@@ -138,6 +139,13 @@ class XrayEngine : CoreEngine {
                 environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             }
             .start()
+        } catch (e: Exception) {
+            error(
+                "Xray 二进制执行失败：${e.message}" +
+                    "（exists=${binary.exists()} canExecute=${binary.canExecute()} " +
+                    "path=${binary.absolutePath}）"
+            )
+        }
         process = proc
         // 给核心一点启动时间，提前退出就把日志尾巴报出来
         Thread.sleep(600)

@@ -49,6 +49,11 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // Xray 二进制要作为子进程执行，必须在安装时解压到 nativeLibraryDir，
+        // 不能留在 APK 里直接映射（否则 exec 报 Permission denied / No such file）
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 
