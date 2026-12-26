@@ -36,14 +36,24 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --console=plain
 
-      - name: Build debug APKs (per ABI)
-        run: ./gradlew assembleDebug --console=plain
+      # 正式签名密钥从 Secrets 解出，固定签名保证可直接覆盖更新
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > app/signing.jks
+
+      - name: Build release APKs (per ABI, signed)
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --console=plain
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: singray-debug-apks
-          path: app/build/outputs/apk/debug/*.apk
+          name: singray-release-apks
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Upload test reports

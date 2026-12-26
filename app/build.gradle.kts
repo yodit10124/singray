@@ -12,12 +12,27 @@ android {
         applicationId = "com.duocore.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+    }
+
+    // 正式签名：密钥由 CI 从 GitHub Secrets 解出到 signing.jks，
+    // 密码走环境变量。本地没有密钥时 release 包不签名（仅供检查）。
+    signingConfigs {
+        create("release") {
+            val keystore = file("signing.jks")
+            if (keystore.exists()) {
+                storeFile = keystore
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "singray"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

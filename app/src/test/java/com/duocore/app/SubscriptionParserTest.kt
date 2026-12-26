@@ -132,6 +132,30 @@ class SubscriptionParserTest {
     }
 
     @Test
+    fun `parses xray flat settings and generates flat config`() {
+        val json = """
+        {"outbounds":[{"tag":"flat","protocol":"vless",
+          "settings":{"address":"a.example.com","port":443,
+            "id":"uuid-1","encryption":"none","flow":"xtls-rprx-vision"},
+          "streamSettings":{"network":"raw","security":"reality",
+            "realitySettings":{"serverName":"a.example.com",
+              "publicKey":"pk","shortId":"ab","fingerprint":"chrome"}}}]}
+        """.trimIndent()
+        val node = SubscriptionParser.parse(json).nodes.single()
+        assertEquals("a.example.com", node.server)
+        assertEquals("uuid-1", node.credential)
+        assertEquals("xtls-rprx-vision", node.flow)
+
+        val config = com.duocore.app.core.ConfigBuilders.build(
+            node, CoreType.XRAY,
+            com.duocore.app.model.RoutingMode.RULE,
+        )
+        // Xray 26.12.22+ 不再接受嵌套 vnext/servers
+        assertEquals(false, config.contains("\"vnext\""))
+        assertEquals(true, config.contains("\"address\": \"a.example.com\""))
+    }
+
+    @Test
     fun `parses shadowsocks sip002`() {
         val userInfo = Base64.getEncoder()
             .encodeToString("aes-256-gcm:secret".toByteArray())

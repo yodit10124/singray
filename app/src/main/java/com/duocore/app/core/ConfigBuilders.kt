@@ -336,47 +336,40 @@ object ConfigBuilders {
                 else -> node.protocol.name.lowercase()
             }
         )
+        // Xray 26.12.22 起删除嵌套 vnext/servers，统一扁平 settings
         putJsonObject("settings") {
             when (node.protocol) {
-                Protocol.VLESS, Protocol.VMESS -> putJsonArray("vnext") {
-                    add(buildJsonObject {
-                        put("address", node.server)
-                        put("port", node.port)
-                        putJsonArray("users") {
-                            add(buildJsonObject {
-                                put("id", node.credential)
-                                if (node.protocol == Protocol.VLESS) {
-                                    put("encryption", "none")
-                                    if (node.flow.isNotBlank()) put("flow", node.flow)
-                                } else {
-                                    put("security", node.method.ifBlank { "auto" })
-                                    put("alterId", 0)
-                                }
-                            })
-                        }
-                    })
+                Protocol.VLESS -> {
+                    put("address", node.server)
+                    put("port", node.port)
+                    put("id", node.credential)
+                    put("encryption", "none")
+                    if (node.flow.isNotBlank()) put("flow", node.flow)
                 }
-                Protocol.TROJAN, Protocol.SHADOWSOCKS,
-                Protocol.SOCKS, Protocol.HTTP,
-                -> putJsonArray("servers") {
-                    add(buildJsonObject {
-                        put("address", node.server)
-                        put("port", node.port)
-                        when (node.protocol) {
-                            Protocol.TROJAN -> {
-                                put("password", node.credential)
-                                if (node.flow.isNotBlank()) put("flow", node.flow)
-                            }
-                            Protocol.SHADOWSOCKS -> {
-                                put("method", node.method.ifBlank { "aes-256-gcm" })
-                                put("password", node.credential)
-                            }
-                            else -> {
-                                if (node.username.isNotBlank()) put("user", node.username)
-                                if (node.credential.isNotBlank()) put("pass", node.credential)
-                            }
-                        }
-                    })
+                Protocol.VMESS -> {
+                    put("address", node.server)
+                    put("port", node.port)
+                    put("id", node.credential)
+                    put("alterId", 0)
+                    put("security", node.method.ifBlank { "auto" })
+                }
+                Protocol.TROJAN -> {
+                    put("address", node.server)
+                    put("port", node.port)
+                    put("password", node.credential)
+                    if (node.flow.isNotBlank()) put("flow", node.flow)
+                }
+                Protocol.SHADOWSOCKS -> {
+                    put("address", node.server)
+                    put("port", node.port)
+                    put("method", node.method.ifBlank { "aes-256-gcm" })
+                    put("password", node.credential)
+                }
+                Protocol.SOCKS, Protocol.HTTP -> {
+                    put("address", node.server)
+                    put("port", node.port)
+                    if (node.username.isNotBlank()) put("user", node.username)
+                    if (node.credential.isNotBlank()) put("pass", node.credential)
                 }
                 Protocol.WIREGUARD -> {
                     put("secretKey", node.privateKey)

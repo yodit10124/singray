@@ -14,3 +14,7 @@ app/libs/*.aar
 app/src/main/jniLibs/
 app/src/main/assets/geoip.dat
 app/src/main/assets/geosite.dat
+# 签名密钥绝不进仓库（在 GitHub Secrets 里）
+*.jks
+*.keystore
+signing.properties

@@ -215,6 +215,18 @@ object SubscriptionParser {
                 port = settings.int("port") ?: 443
                 credential = settings.str("auth") ?: settings.str("password") ?: ""
             }
+            // Xray 26.12.22+ 扁平 settings：address/port/凭据直接在 settings 里
+            settings.str("address") != null -> {
+                server = settings.str("address") ?: ""
+                port = settings.int("port") ?: 443
+                credential = settings.str("id")
+                    ?: settings.str("password")
+                    ?: settings.str("pass")
+                    ?: settings.str("auth") ?: ""
+                username = settings.str("user") ?: settings.str("username") ?: ""
+                method = settings.str("method") ?: settings.str("security") ?: ""
+                flow = settings.str("flow") ?: ""
+            }
         }
 
         return ProxyNode(
